@@ -43,6 +43,8 @@ function applyTheme() {
   } catch { /* ignore a malformed link */ }
   history.replaceState(null, '', location.pathname + '#/');
 })();
+// a connect link opened while the app is already open in this tab
+window.addEventListener('hashchange', () => { if (/connect=/.test(location.hash)) location.reload(); });
 
 function needsLogin() {
   return !store.conf.user || !store.get('people', store.conf.user);
