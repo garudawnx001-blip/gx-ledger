@@ -109,7 +109,11 @@ export const store = {
     try { localStorage.setItem(LS_DATA, JSON.stringify(this.data)); }
     catch (e) { console.warn('Local save failed', e); }
   },
-  saveConf() { localStorage.setItem(LS_CONF, JSON.stringify(this.conf)); },
+  saveConf() {
+    const c = { ...this.conf };
+    if (!c.remember) delete c.passcode; // only remembered devices keep the passcode
+    localStorage.setItem(LS_CONF, JSON.stringify(c));
+  },
 
   // ---------- read
   all(c) { return this.data[c] || []; },

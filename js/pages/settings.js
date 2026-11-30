@@ -67,7 +67,7 @@ export default function settings(view) {
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return toast('Paste the Apps Script web app URL (it starts with https://script.google.com/)', 'warn', 4500);
     if (!pass) return toast('Enter the passcode', 'warn');
     const prev = { apiUrl: c.apiUrl, passcode: c.passcode };
-    c.apiUrl = url; c.passcode = pass;
+    c.apiUrl = url; c.passcode = pass; c.remember = true;
     try {
       const j = await store.api({ action: 'ping' });
       c.sheetUrl = j.sheetUrl; store.saveConf();

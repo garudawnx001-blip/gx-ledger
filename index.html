@@ -25,9 +25,17 @@
       <h1>GX Ledger</h1>
       <p class="muted">Founders' financial command center · GarudawnX</p>
       <form id="loginForm" autocomplete="off">
-        <label class="lbl">Who's using this device?</label>
+        <label class="lbl">Who's signing in?</label>
         <div id="loginPeople" class="login-people"></div>
-        <button class="btn primary block" type="submit">Open dashboard</button>
+        <div id="passWrap">
+          <label class="lbl" for="loginPass">Passcode</label>
+          <div class="pass-row">
+            <input id="loginPass" type="password" placeholder="Founders' passcode" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+            <button type="button" class="icon-btn" id="passEye" aria-label="Show passcode"><i data-lucide="eye"></i></button>
+          </div>
+          <label class="check"><input type="checkbox" id="remember" checked> <span>Remember passcode on this device</span></label>
+        </div>
+        <button class="btn primary block" type="submit" id="loginBtn">Sign in</button>
         <p class="tiny muted" id="loginHint"></p>
       </form>
     </div>

@@ -6,6 +6,7 @@ import { destroyCharts } from './charts.js';
 import { alerts } from './analytics.js';
 import { txForm, projectForm, clientForm } from './forms.js';
 import { pages } from './pages/index.js';
+import { API_URL, REFRESH_MS } from './config.js';
 
 const NAV = [
   ['dashboard', '#/', 'layout-dashboard', 'Dashboard'],
@@ -24,6 +25,9 @@ const NAV = [
 
 // ---------------------------------------------------------------- boot
 store.init();
+if (!store.conf.apiUrl) store.conf.apiUrl = API_URL;
+// passcode not remembered on this device: it lives only for this browser session
+if (!store.conf.remember) store.conf.passcode = sessionStorage.getItem('gxl.pass') || '';
 applyTheme();
 if (!store.conf.fy) { store.conf.fy = fyOf(); store.saveConf(); }
 
@@ -39,15 +43,17 @@ function applyTheme() {
   if (!m) return;
   try {
     const { u, p } = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
-    if (u && p) { store.conf.apiUrl = u; store.conf.passcode = p; store.saveConf(); store._justConnected = true; }
+    if (u && p) { store.conf.apiUrl = u; store.conf.passcode = p; store.conf.remember = true; store.saveConf(); }
   } catch { /* ignore a malformed link */ }
   history.replaceState(null, '', location.pathname + '#/');
 })();
 // a connect link opened while the app is already open in this tab
 window.addEventListener('hashchange', () => { if (/connect=/.test(location.hash)) location.reload(); });
 
+// Every fresh open of the site (new tab, app relaunch, any device) starts at the login page.
+const SESSION_KEY = 'gxl.session';
 function needsLogin() {
-  return !store.conf.user || !store.get('people', store.conf.user);
+  return !sessionStorage.getItem(SESSION_KEY) || !store.conf.user || !store.get('people', store.conf.user) || !store.conf.passcode;
 }
 
 function showLogin() {
@@ -58,17 +64,61 @@ function showLogin() {
   $('#loginPeople').innerHTML = people.map((p, i) => `
     <label><input type="radio" name="who" value="${esc(p.id)}" ${(store.conf.user ? store.conf.user === p.id : i === 0) ? 'checked' : ''}>
     <span>${avatar(p, 44)}${esc(p.name)}</span></label>`).join('');
-  $('#loginHint').textContent = store.conf.apiUrl
-    ? 'This device is connected to the founders\' Google Sheet.'
-    : 'Not connected to Google Sheets yet — open your private connect link, or connect in Settings.';
-  $('#loginForm').onsubmit = (e) => {
+
+  const pass = $('#loginPass'), wrap = $('#passWrap'), btn = $('#loginBtn'), hint = $('#loginHint');
+  const remembered = !!(store.conf.passcode && store.conf.remember);
+  // remembered device: no typing, just pick your name
+  wrap.querySelectorAll('.login-remembered').forEach((n) => n.remove());
+  [...wrap.children].forEach((n) => { n.hidden = remembered; });
+  if (remembered) {
+    const r = document.createElement('div');
+    r.className = 'login-remembered';
+    r.innerHTML = `${icon('shield-check')}<span>Passcode remembered on this device</span><button type="button" class="btn sm ghost" id="forgetPass">Use a different one</button>`;
+    wrap.appendChild(r);
+    r.querySelector('#forgetPass').onclick = () => { store.conf.passcode = ''; store.conf.remember = false; store.saveConf(); showLogin(); };
+  }
+  pass.value = '';
+  hint.textContent = 'Your data is stored in the founders\' Google Sheet — the same on every device.';
+  $('#passEye').onclick = () => { pass.type = pass.type === 'password' ? 'text' : 'password'; };
+  paintIcons(box);
+
+  $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const who = box.querySelector('input[name=who]:checked')?.value;
-    if (!who) return toast('Choose who is using this device', 'warn');
+    if (!who) return toast('Choose who is signing in', 'warn');
+    const code = remembered ? store.conf.passcode : pass.value.trim();
+    if (!code) { pass.focus(); return toast('Enter the passcode', 'warn'); }
+    btn.disabled = true; btn.textContent = 'Checking…';
+    const prev = store.conf.passcode;
+    store.conf.passcode = code;
+    try {
+      if (navigator.onLine) await store.api({ action: 'ping' });
+      else if (!remembered) throw new Error('You are offline — connect to the internet to sign in.');
+    } catch (err) {
+      store.conf.passcode = remembered ? prev : '';
+      btn.disabled = false; btn.textContent = 'Sign in';
+      if (err.message === 'Wrong passcode') { store.conf.passcode = ''; store.conf.remember = false; store.saveConf(); showLogin(); return toast('Wrong passcode', 'error'); }
+      return toast(err.message, 'error', 4500);
+    }
     store.conf.user = who;
+    if (!remembered) store.conf.remember = $('#remember').checked;
     store.saveConf();
+    sessionStorage.setItem(SESSION_KEY, '1');
+    // load the latest shared data before showing anything
+    btn.textContent = 'Loading your data…';
+    if (navigator.onLine) await store.pull();
+    btn.disabled = false; btn.textContent = 'Sign in';
+    if (!store.conf.remember) { /* keep the passcode only for this session */ sessionStorage.setItem('gxl.pass', code); }
     startApp();
   };
+}
+
+function signOut() {
+  sessionStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem('gxl.pass');
+  if (!store.conf.remember) store.conf.passcode = '';
+  store.saveConf();
+  showLogin();
 }
 
 let started = false;
@@ -84,9 +134,10 @@ function startApp() {
       renderAlerts();
       scheduleRerender();
     });
-    if (store.conf.apiUrl) store.pull();
-    // keep both founders' views fresh
-    setInterval(() => { if (document.visibilityState === 'visible' && !editing()) store.pull({ silent: true }); }, 90000);
+    // refresh from the Sheet on every open (also covers a page reload inside a session)
+    store.pull({ silent: true });
+    // keep every device showing the same data
+    setInterval(() => { if (document.visibilityState === 'visible' && !editing()) store.pull({ silent: true }); }, REFRESH_MS);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !editing()) store.pull({ silent: true }); });
     window.addEventListener('online', () => store.flush());
   }
@@ -311,7 +362,8 @@ function openUserMenu(e) {
     <a href="#/founder/${esc(store.conf.user)}">${icon('user')} My expenses</a>
     ${other.map((p) => `<button data-switch="${esc(p.id)}">${icon('repeat')} Switch to ${esc(p.name)}</button>`).join('')}
     <button data-theme>${icon(store.conf.theme === 'light' ? 'moon' : 'sun')} ${store.conf.theme === 'light' ? 'Dark' : 'Light'} mode</button>
-    <a href="#/settings">${icon('settings')} Settings</a>`;
+    <a href="#/settings">${icon('settings')} Settings</a>
+    <hr><button data-logout>${icon('log-out')} Sign out</button>`;
   document.body.appendChild(menu);
   paintIcons(menu);
   const w = menu.offsetWidth;
@@ -323,6 +375,7 @@ function openUserMenu(e) {
     const b = ev.target.closest('button,a');
     if (!b) return;
     if (b.dataset.switch) { store.conf.user = b.dataset.switch; store.saveConf(); renderUser(); route({ keepScroll: true }); toast(`Switched to ${store.get('people', b.dataset.switch)?.name}`); }
+    if (b.hasAttribute('data-logout')) { close(); signOut(); return; }
     if (b.hasAttribute('data-theme')) { store.conf.theme = store.conf.theme === 'light' ? 'dark' : 'light'; store.saveConf(); applyTheme(); route({ keepScroll: true }); }
     close();
   });
