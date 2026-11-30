@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060d1f">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>GX Ledger · GarudawnX Financial Command Center</title>
+  <link rel="icon" href="assets/logos/garudawnx.png">
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/invoice.css">
+</head>
+<body>
+  <!-- Login -->
+  <section id="login" class="login" hidden>
+    <div class="login-card">
+      <img src="assets/logos/garudawnx.png" alt="GarudawnX" class="login-logo">
+      <h1>GX Ledger</h1>
+      <p class="muted">Founders' financial command center · GarudawnX</p>
+      <form id="loginForm" autocomplete="off">
+        <label class="lbl">Who's using this device?</label>
+        <div id="loginPeople" class="login-people"></div>
+        <button class="btn primary block" type="submit">Open dashboard</button>
+        <p class="tiny muted" id="loginHint"></p>
+      </form>
+    </div>
+  </section>
+
+  <div id="app" class="app" hidden>
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#/">
+        <img src="assets/logos/garudawnx.png" alt="">
+        <span><b>GarudawnX</b><small>GROUP COMMAND CENTER</small></span>
+      </a>
+      <nav class="nav" id="nav"></nav>
+      <div class="fy-box">
+        <span class="ic-wrap"><i data-lucide="calendar-range"></i></span>
+        <div><small>Financial Year</small><select id="fySelect" aria-label="Financial year"></select></div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn only-mobile" id="menuBtn" aria-label="Menu"><i data-lucide="menu"></i></button>
+        <div class="title-block">
+          <h1 id="pageTitle">Dashboard</h1>
+          <p id="pageSub" class="muted"></p>
+        </div>
+        <button class="search" id="searchBtn" aria-label="Search">
+          <i data-lucide="search"></i><span>Search transactions, companies, invoices…</span><kbd>Ctrl K</kbd>
+        </button>
+        <button class="icon-btn only-mobile" id="searchBtnM" aria-label="Search"><i data-lucide="search"></i></button>
+        <button class="icon-btn sync-dot" id="syncBtn" aria-label="Sync status"><i data-lucide="cloud"></i><span class="dot"></span></button>
+        <button class="icon-btn notif" id="notifBtn" aria-label="Notifications"><i data-lucide="bell"></i><span class="count" id="notifCount" hidden></span></button>
+        <button class="user" id="userBtn" aria-label="Account">
+          <span id="userAvatar"></span>
+          <span class="user-txt"><b id="userName"></b><small id="userRole"></small></span>
+          <i data-lucide="chevron-down"></i>
+        </button>
+      </header>
+      <div id="view" class="view" tabindex="-1"></div>
+    </main>
+
+    <nav class="bottom-nav" id="bottomNav">
+      <a href="#/" data-r="dashboard"><i data-lucide="layout-dashboard"></i><span>Home</span></a>
+      <a href="#/transactions" data-r="transactions"><i data-lucide="arrow-left-right"></i><span>Money</span></a>
+      <button id="fab" class="fab" aria-label="Add"><i data-lucide="plus"></i></button>
+      <a href="#/invoices" data-r="invoices"><i data-lucide="file-text"></i><span>Invoices</span></a>
+      <a href="#/founders" data-r="founders"><i data-lucide="users"></i><span>Founders</span></a>
+    </nav>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="vendor/lucide.min.js"></script>
+  <script src="vendor/chart.umd.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="vendor/xlsx.full.min.js" defer></script>
+  <script src="vendor/html2pdf.bundle.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
