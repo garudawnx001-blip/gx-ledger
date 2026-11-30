@@ -298,6 +298,9 @@ input[type=date] { color-scheme: inherit; }
 .tabs button { background: none; border: 0; padding: 10px 14px; cursor: pointer; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs button.on { color: var(--text); border-color: var(--blue); }
 
+.connect-banner { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; border-color: rgba(255, 181, 71, .45); background: rgba(255, 181, 71, .08); }
+.connect-banner svg { color: var(--amber); width: 26px; height: 26px; }
+.connect-banner p { margin: 4px 0 0; }
 .co-hero { position: relative; overflow: hidden; }
 .co-hero-bg { position: absolute; inset: 0; background: radial-gradient(600px 200px at 0% 0%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%), linear-gradient(90deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%); pointer-events: none; }
 .co-hero .hero { position: relative; }

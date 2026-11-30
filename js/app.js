@@ -25,9 +25,8 @@ const NAV = [
 
 // ---------------------------------------------------------------- boot
 store.init();
-if (!store.conf.apiUrl) store.conf.apiUrl = API_URL;
-// passcode not remembered on this device: it lives only for this browser session
-if (!store.conf.remember) store.conf.passcode = sessionStorage.getItem('gxl.pass') || '';
+// connection to the founders' Google Sheet (the key arrives once per device via the private link)
+store.conf.apiUrl = API_URL;
 applyTheme();
 if (!store.conf.fy) { store.conf.fy = fyOf(); store.saveConf(); }
 
@@ -36,24 +35,23 @@ function applyTheme() {
   document.querySelector('meta[name=theme-color]').content = store.conf.theme === 'light' ? '#f3f6fc' : '#060d1f';
 }
 
-// One-tap device connect: #connect=<base64 of {u: apiUrl, p: passcode}>
-// The hash never leaves the browser, so the link is private to whoever holds it.
+// One-time private link: #connect=<base64 of {u, p}>. The part after # never leaves the browser.
 (function readConnectLink() {
   const m = location.hash.match(/connect=([^&]+)/);
   if (!m) return;
   try {
-    const { u, p } = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
-    if (u && p) { store.conf.apiUrl = u; store.conf.passcode = p; store.conf.remember = true; store.saveConf(); }
+    const { p } = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+    if (p) { store.conf.passcode = p; store.conf.remember = true; store.saveConf(); }
   } catch { /* ignore a malformed link */ }
   history.replaceState(null, '', location.pathname + '#/');
 })();
-// a connect link opened while the app is already open in this tab
+// the private link opened while the app is already open in this tab
 window.addEventListener('hashchange', () => { if (/connect=/.test(location.hash)) location.reload(); });
+const connected = () => !!(store.conf.apiUrl && store.conf.passcode);
 
-// Every fresh open of the site (new tab, app relaunch, any device) starts at the login page.
-const SESSION_KEY = 'gxl.session';
+// Only asked once per device: which founder is using it (switchable from the top-right menu).
 function needsLogin() {
-  return !sessionStorage.getItem(SESSION_KEY) || !store.conf.user || !store.get('people', store.conf.user) || !store.conf.passcode;
+  return !store.conf.user || !store.get('people', store.conf.user);
 }
 
 function showLogin() {
@@ -64,61 +62,21 @@ function showLogin() {
   $('#loginPeople').innerHTML = people.map((p, i) => `
     <label><input type="radio" name="who" value="${esc(p.id)}" ${(store.conf.user ? store.conf.user === p.id : i === 0) ? 'checked' : ''}>
     <span>${avatar(p, 44)}${esc(p.name)}</span></label>`).join('');
-
-  const pass = $('#loginPass'), wrap = $('#passWrap'), btn = $('#loginBtn'), hint = $('#loginHint');
-  const remembered = !!(store.conf.passcode && store.conf.remember);
-  // remembered device: no typing, just pick your name
-  wrap.querySelectorAll('.login-remembered').forEach((n) => n.remove());
-  [...wrap.children].forEach((n) => { n.hidden = remembered; });
-  if (remembered) {
-    const r = document.createElement('div');
-    r.className = 'login-remembered';
-    r.innerHTML = `${icon('shield-check')}<span>Passcode remembered on this device</span><button type="button" class="btn sm ghost" id="forgetPass">Use a different one</button>`;
-    wrap.appendChild(r);
-    r.querySelector('#forgetPass').onclick = () => { store.conf.passcode = ''; store.conf.remember = false; store.saveConf(); showLogin(); };
-  }
-  pass.value = '';
-  hint.textContent = 'Your data is stored in the founders\' Google Sheet — the same on every device.';
-  $('#passEye').onclick = () => { pass.type = pass.type === 'password' ? 'text' : 'password'; };
-  paintIcons(box);
-
+  $('#loginHint').textContent = connected()
+    ? 'Your data lives in the founders\' Google Sheet — the same on every device.'
+    : 'This device is not connected yet — open your private GX Ledger link on it once to load your data.';
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const who = box.querySelector('input[name=who]:checked')?.value;
-    if (!who) return toast('Choose who is signing in', 'warn');
-    const code = remembered ? store.conf.passcode : pass.value.trim();
-    if (!code) { pass.focus(); return toast('Enter the passcode', 'warn'); }
-    btn.disabled = true; btn.textContent = 'Checking…';
-    const prev = store.conf.passcode;
-    store.conf.passcode = code;
-    try {
-      if (navigator.onLine) await store.api({ action: 'ping' });
-      else if (!remembered) throw new Error('You are offline — connect to the internet to sign in.');
-    } catch (err) {
-      store.conf.passcode = remembered ? prev : '';
-      btn.disabled = false; btn.textContent = 'Sign in';
-      if (err.message === 'Wrong passcode') { store.conf.passcode = ''; store.conf.remember = false; store.saveConf(); showLogin(); return toast('Wrong passcode', 'error'); }
-      return toast(err.message, 'error', 4500);
-    }
+    if (!who) return toast('Choose who is using this device', 'warn');
+    const btn = $('#loginBtn');
+    btn.disabled = true; btn.textContent = 'Loading your data…';
     store.conf.user = who;
-    if (!remembered) store.conf.remember = $('#remember').checked;
     store.saveConf();
-    sessionStorage.setItem(SESSION_KEY, '1');
-    // load the latest shared data before showing anything
-    btn.textContent = 'Loading your data…';
-    if (navigator.onLine) await store.pull();
-    btn.disabled = false; btn.textContent = 'Sign in';
-    if (!store.conf.remember) { /* keep the passcode only for this session */ sessionStorage.setItem('gxl.pass', code); }
+    if (navigator.onLine && connected()) await store.pull();
+    btn.disabled = false; btn.textContent = 'Open dashboard';
     startApp();
   };
-}
-
-function signOut() {
-  sessionStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem('gxl.pass');
-  if (!store.conf.remember) store.conf.passcode = '';
-  store.saveConf();
-  showLogin();
 }
 
 let started = false;
@@ -254,6 +212,9 @@ export function route(opt = {}) {
     console.error(err);
     view.innerHTML = `<div class="card empty">${icon('bug')}<p>Something went wrong on this page.</p><p class="tiny muted">${esc(err.message)}</p><a class="btn" href="#/">Back to dashboard</a></div>`;
   }
+  if (!connected()) {
+    view.insertAdjacentHTML('afterbegin', `<div class="card connect-banner">${icon('cloud-off')}<div><b>This device isn't connected to the founders' Google Sheet yet.</b><p class="muted tiny">Open your private GX Ledger link on this device once — after that it always shows the same data as every other device. Anything you add here meanwhile is kept and uploaded when you connect.</p></div></div>`);
+  }
   paintIcons(view);
   const samePage = lastPath === pathPart;
   lastPath = pathPart;
@@ -362,8 +323,7 @@ function openUserMenu(e) {
     <a href="#/founder/${esc(store.conf.user)}">${icon('user')} My expenses</a>
     ${other.map((p) => `<button data-switch="${esc(p.id)}">${icon('repeat')} Switch to ${esc(p.name)}</button>`).join('')}
     <button data-theme>${icon(store.conf.theme === 'light' ? 'moon' : 'sun')} ${store.conf.theme === 'light' ? 'Dark' : 'Light'} mode</button>
-    <a href="#/settings">${icon('settings')} Settings</a>
-    <hr><button data-logout>${icon('log-out')} Sign out</button>`;
+    <a href="#/settings">${icon('settings')} Settings</a>`;
   document.body.appendChild(menu);
   paintIcons(menu);
   const w = menu.offsetWidth;
@@ -375,7 +335,6 @@ function openUserMenu(e) {
     const b = ev.target.closest('button,a');
     if (!b) return;
     if (b.dataset.switch) { store.conf.user = b.dataset.switch; store.saveConf(); renderUser(); route({ keepScroll: true }); toast(`Switched to ${store.get('people', b.dataset.switch)?.name}`); }
-    if (b.hasAttribute('data-logout')) { close(); signOut(); return; }
     if (b.hasAttribute('data-theme')) { store.conf.theme = store.conf.theme === 'light' ? 'dark' : 'light'; store.saveConf(); applyTheme(); route({ keepScroll: true }); }
     close();
   });

@@ -54,7 +54,8 @@ export function defaultData() {
     { id: 'acc-cash', name: 'Office Cash', type: 'cash', company: 'garudawnx', opening: 0, updatedAt: t },
     { id: 'acc-upi', name: 'Company UPI', type: 'upi', company: 'garudawnx', opening: 0, updatedAt: t },
   ];
-  const cat = (kind, name, icon) => ({ id: uid('c'), kind, name, icon, updatedAt: t });
+  const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const cat = (kind, name, icon) => ({ id: `cat-${kind}-${slug(name)}`, kind, name, icon, updatedAt: t });
   const categories = [
     ...[['Rent', 'home'], ['Electricity (Current Bill)', 'zap'], ['Internet & Phone', 'wifi'], ['Water', 'droplet'],
       ['Salaries & Freelancers', 'users'], ['Software & Subscriptions', 'app-window'], ['Hosting & Domains', 'server'],
@@ -74,9 +75,9 @@ export function defaultData() {
       .map(([n, i]) => cat('income', n, i)),
   ];
   const bills = [
-    { id: uid('b'), name: 'Office Rent', company: 'garudawnx', category: 'Rent', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '05', active: true, updatedAt: t },
-    { id: uid('b'), name: 'Electricity (Current Bill)', company: 'garudawnx', category: 'Electricity (Current Bill)', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '10', active: true, updatedAt: t },
-    { id: uid('b'), name: 'Internet', company: 'garudawnx', category: 'Internet & Phone', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '15', active: true, updatedAt: t },
+    { id: 'bill-office-rent', name: 'Office Rent', company: 'garudawnx', category: 'Rent', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '05', active: true, updatedAt: t },
+    { id: 'bill-electricity', name: 'Electricity (Current Bill)', company: 'garudawnx', category: 'Electricity (Current Bill)', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '10', active: true, updatedAt: t },
+    { id: 'bill-internet', name: 'Internet', company: 'garudawnx', category: 'Internet & Phone', amount: 0, frequency: 'monthly', nextDue: today().slice(0, 8) + '15', active: true, updatedAt: t },
   ];
   return {
     companies, people, accounts, categories, bills,
@@ -173,7 +174,7 @@ export const store = {
 
   _flushing: false,
   async flush() {
-    if (!this.conf.apiUrl || this._flushing) return;
+    if (!this.conf.apiUrl || !this.conf.passcode || this._flushing) return;
     const q = this.queue();
     if (!q.length) return;
     if (!navigator.onLine) { this.setSync('offline', `Offline · ${q.length} change(s) waiting`); return; }
@@ -200,11 +201,13 @@ export const store = {
 
   /** Pull everything from the Sheet and merge (newest updatedAt wins). */
   async pull({ silent = false } = {}) {
-    if (!this.conf.apiUrl) return false;
+    if (!this.conf.apiUrl || !this.conf.passcode) return false;
     if (!silent) this.setSync('syncing', 'Loading from Google Sheets…');
     try {
       const j = await this.api({ action: 'all' });
+      if (!j.data || typeof j.data !== 'object') throw new Error('Unexpected reply from Google Sheets');
       const pendingKeys = new Set(this.queue().map((x) => x.collection + ':' + (x.record?.id || x.id)));
+      const deleted = j.deleted || {};
       let changed = false;
       const remoteHasData = COLLECTIONS.some((c) => (j.data[c] || []).length);
       if (!remoteHasData) {
@@ -213,20 +216,31 @@ export const store = {
         await this.flush();
         return true;
       }
+      // A device that has never synced (new phone, cleared browser) takes the Sheet as-is,
+      // so its blank starter data never duplicates or overrides the real data.
+      const firstSync = !this.conf.lastSync;
       for (const c of COLLECTIONS) {
         const remote = j.data[c] || [];
-        const local = this.all(c);
-        const map = new Map(local.map((r) => [r.id, r]));
+        const gone = new Set(deleted[c] || []);
+        if (firstSync) {
+          const keep = this.all(c).filter((r) => pendingKeys.has(c + ':' + r.id));
+          const ids = new Set(keep.map((r) => r.id));
+          this.data[c] = [...keep, ...remote.filter((r) => !ids.has(r.id))];
+          changed = true;
+          continue;
+        }
+        const map = new Map(this.all(c).map((r) => [r.id, r]));
         const remoteIds = new Set();
         for (const r of remote) {
           remoteIds.add(r.id);
-          const l = map.get(r.id);
           if (pendingKeys.has(c + ':' + r.id)) continue;
+          const l = map.get(r.id);
           if (!l || (r.updatedAt || '') > (l.updatedAt || '')) { map.set(r.id, r); changed = true; }
         }
-        // records deleted on another device
-        for (const id of [...map.keys()]) {
-          if (!remoteIds.has(id) && !pendingKeys.has(c + ':' + id)) { map.delete(id); changed = true; }
+        for (const [id, rec] of [...map.entries()]) {
+          if (remoteIds.has(id) || pendingKeys.has(c + ':' + id)) continue;
+          if (gone.has(id)) { map.delete(id); changed = true; } // deleted on another device
+          else this.enqueue({ op: 'upsert', collection: c, record: rec }); // missing in the Sheet → re-save it, never drop it
         }
         this.data[c] = [...map.values()];
       }

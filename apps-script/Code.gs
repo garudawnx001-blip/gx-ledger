@@ -10,7 +10,7 @@
  * and a Drive folder "GX Ledger — Receipts & Files" in your Google Drive.
  */
 
-// 🔐 CHANGE THIS before deploying. Both founders log in with it.
+// App key (must match js/config.js API_KEY on the website).
 const PASSCODE = 'CHANGE-ME';
 
 const SHEET_NAME = 'GX Ledger — Database';
@@ -42,8 +42,8 @@ function doPost(e) {
 
     switch (p.action) {
       case 'ping': return json({ ok: true, sheetUrl: db().getUrl() });
-      case 'all': return json({ ok: true, data: readAll(), sheetUrl: db().getUrl() });
-      case 'batch': return json(withLock(() => { p.ops.forEach(applyOp); return { ok: true, count: p.ops.length }; }));
+      case 'all': { safeBackup(); const data = readAll(); return json({ ok: true, data: data, deleted: readDeleted(data), sheetUrl: db().getUrl() }); }
+      case 'batch': return json(withLock(() => { safeBackup(); p.ops.forEach(applyOp); return { ok: true, count: p.ops.length }; }));
       case 'upload': return json({ ok: true, url: saveFile(p.name, p.mime, p.data) });
       default: return json({ ok: false, error: 'Unknown action' });
     }
@@ -242,7 +242,14 @@ function applyOp(op) {
   const idx = ids.indexOf(String(id));
 
   if (op.op === 'delete') {
-    if (idx >= 0) sh.deleteRow(idx + 2);
+    // never lose data: keep a copy of every deleted record in the "_deleted" tab
+    let full = "";
+    if (idx >= 0) {
+      const w = sh.getLastColumn();
+      full = sh.getRange(idx + 2, w).getValue();
+      sh.deleteRow(idx + 2);
+    }
+    deletedTab(ss).appendRow([new Date(), op.collection, String(id), full]);
     return;
   }
   const rec = op.record;
@@ -270,6 +277,57 @@ function saveFile(name, mime, base64) {
   return file.getUrl();
 }
 
+// ------------------------------------------------------------------ safety
+function deletedTab(ss) {
+  let sh = ss.getSheetByName('_deleted');
+  if (!sh) {
+    sh = ss.insertSheet('_deleted');
+    sh.getRange(1, 1, 1, 4).setValues([['Deleted at', 'Collection', 'Record id', 'Full record (copy back to restore)']])
+      .setFontWeight('bold').setBackground('#5b6b8f').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.setColumnWidth(1, 160); sh.setColumnWidth(4, 600);
+    sh.getRange('A2:A').setNumberFormat('dd mmm yyyy, h:mm am/pm');
+    try { sh.setTabColor('#8a98b8'); } catch (e) { /* ignore */ }
+  }
+  return sh;
+}
+
+/** ids deleted per collection (so other devices remove them too) — excluding ids that came back. */
+function readDeleted(data) {
+  const sh = db().getSheetByName('_deleted');
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  const live = {};
+  Object.keys(data).forEach((c) => { live[c] = {}; data[c].forEach((r) => { live[c][r.id] = 1; }); });
+  sh.getRange(2, 2, sh.getLastRow() - 1, 2).getValues().forEach((r) => {
+    const c = r[0], id = String(r[1]);
+    if (!c || !id || (live[c] && live[c][id])) return;
+    (out[c] = out[c] || []).push(id);
+  });
+  return out;
+}
+
+/** Once a day: save a full copy of the database Sheet into the backups folder (keeps 60 days). */
+function safeBackup() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const today = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+    if (props.getProperty('LAST_BACKUP') === today) return;
+    props.setProperty('LAST_BACKUP', today);
+    const ss = db();
+    let folder = null;
+    const bid = props.getProperty('BACKUP_FOLDER_ID');
+    try { folder = bid ? DriveApp.getFolderById(bid) : null; } catch (e) { folder = null; }
+    if (!folder) { folder = DriveApp.createFolder('GX Ledger — Daily Backups'); props.setProperty('BACKUP_FOLDER_ID', folder.getId()); }
+    DriveApp.getFileById(ss.getId()).makeCopy('GX Ledger backup ' + today, folder);
+    const files = [];
+    const it = folder.getFiles();
+    while (it.hasNext()) files.push(it.next());
+    files.sort((a, b) => b.getDateCreated() - a.getDateCreated());
+    files.slice(60).forEach((f) => f.setTrashed(true)); // moved to Drive trash, still recoverable for 30 days
+  } catch (e) { /* a failed backup must never block saving */ }
+}
+
 // ------------------------------------------------------------------ helpers
 function withLock(fn) {
   const lock = LockService.getScriptLock();
@@ -284,6 +342,8 @@ function json(obj) {
 /** Run once from the editor to create the Sheet + folder and grant permissions. */
 function setup() {
   const ss = db();
+  deletedTab(ss);
+  safeBackup();
   DriveApp.getRootFolder();
   Logger.log('Database sheet: ' + ss.getUrl());
 }

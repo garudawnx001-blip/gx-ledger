@@ -14,20 +14,17 @@ export default function settings(view) {
   view.innerHTML = `
     <div class="grid g-2">
       <div class="card">
-        <div class="card-head"><h3>${icon('cloud')} Cloud sync — Google Sheets & Drive</h3>${c.apiUrl ? '<span class="badge b-green">Connected</span>' : '<span class="badge b-amber">This device only</span>'}</div>
-        <p class="muted tiny">All data is stored free in your own Google Sheet; receipts go to your Google Drive. Both founders see the same data on every device.</p>
-        <div class="form-grid mt">
-          <div class="field span-2"><label>Apps Script web app URL</label><input id="apiUrl" value="${esc(c.apiUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
-          <div class="field span-2"><label>Passcode (set in Code.gs)</label><input id="pass" type="password" value="${esc(c.passcode)}" autocomplete="off"></div>
+        <div class="card-head"><h3>${icon('cloud')} Google Sheets & Drive</h3>${!c.passcode ? '<span class="badge b-amber">Not connected</span>' : `<span class="badge ${store.sync.state === 'error' ? 'b-red' : 'b-green'}">${store.sync.state === 'error' ? 'Sync problem' : 'Connected'}</span>`}</div>
+        <p class="muted tiny">All data is saved in the founders' Google Sheet and is the same on every device. Receipts go to Google Drive.</p>
+        <div class="rows mt">
+          <div class="row"><span class="r-ic">${icon('refresh-cw')}</span><span class="grow"><b>${esc(store.sync.message)}</b><small>${c.lastSync ? 'Last synced ' + new Date(c.lastSync).toLocaleString('en-IN') : 'Not synced yet'} · ${store.queue().length} change(s) waiting</small></span></div>
+          <div class="row"><span class="r-ic">${icon('shield-check')}</span><span class="grow"><b>Data safety</b><small>Copy on every device · Google Sheet · automatic daily backup copy in Drive ("GX Ledger — Daily Backups", 60 days) · deleted entries kept in the Sheet's "_deleted" tab</small></span></div>
         </div>
         <div class="btn-row mt">
-          <button class="btn primary" id="connect">${icon('plug')} ${c.apiUrl ? 'Save & test' : 'Connect'}</button>
-          ${c.apiUrl ? `<button class="btn" id="syncNow">${icon('refresh-cw')} Sync now</button>
+          <button class="btn primary" id="syncNow">${icon('refresh-cw')} Sync now</button>
           <button class="btn" id="openSheet">${icon('sheet')} Open Google Sheet</button>
-          <button class="btn" id="link">${icon('link')} Connect another device</button>
-          <button class="btn danger" id="disc">${icon('unplug')} Disconnect</button>` : ''}
+          ${c.passcode ? `<button class="btn" id="link">${icon('link')} Private link for another device</button>` : ''}
         </div>
-        <p class="tiny muted mt">${c.lastSync ? 'Last synced ' + new Date(c.lastSync).toLocaleString('en-IN') : ''}</p>
       </div>
 
       <div class="card">
@@ -62,23 +59,6 @@ export default function settings(view) {
       </div>
     </div>`;
 
-  $('#connect', view).onclick = async () => {
-    const url = $('#apiUrl', view).value.trim(), pass = $('#pass', view).value.trim();
-    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return toast('Paste the Apps Script web app URL (it starts with https://script.google.com/)', 'warn', 4500);
-    if (!pass) return toast('Enter the passcode', 'warn');
-    const prev = { apiUrl: c.apiUrl, passcode: c.passcode };
-    c.apiUrl = url; c.passcode = pass; c.remember = true;
-    try {
-      const j = await store.api({ action: 'ping' });
-      c.sheetUrl = j.sheetUrl; store.saveConf();
-      toast('Connected to Google Sheets');
-      await store.pull();
-      location.reload();
-    } catch (e) {
-      Object.assign(c, prev); store.saveConf();
-      toast('Could not connect: ' + e.message, 'error', 5000);
-    }
-  };
   $('#syncNow', view)?.addEventListener('click', async () => { await store.flush(); await store.pull(); toast(store.sync.message, store.sync.state === 'error' ? 'error' : 'ok'); });
   $('#openSheet', view)?.addEventListener('click', async () => {
     let url = c.sheetUrl;
@@ -86,19 +66,14 @@ export default function settings(view) {
     window.open(url, '_blank', 'noopener');
   });
   $('#link', view)?.addEventListener('click', () => {
-    const token = encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({ u: c.apiUrl, p: c.passcode })))));
+    const token = encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({ p: c.passcode })))));
     const link = `${location.origin}${location.pathname}#connect=${token}`;
     formModal({
       title: 'Connect another device', okText: 'Copy link', size: 'md',
-      fields: [{ name: 'link', label: 'Private connect link — open it once on the other phone/laptop', type: 'textarea', rows: 4, span: 2, value: link }],
-      extra: '<p class="tiny muted" style="margin-top:10px">⚠️ Anyone with this link can see your data. Share it only with the founders (e.g. on your own WhatsApp chat), never publicly.</p>',
+      fields: [{ name: 'link', label: 'Open this once on the other phone / laptop — no login needed after that', type: 'textarea', rows: 4, span: 2, value: link }],
+      extra: '<p class="tiny muted" style="margin-top:10px">⚠️ This link gives full access to your data. Send it only to the founders (your own WhatsApp chat), never post it publicly.</p>',
     }).then((r) => { if (r) navigator.clipboard?.writeText(link).then(() => toast('Link copied')).catch(() => toast('Copy the link manually', 'warn')); });
   });
-  $('#disc', view)?.addEventListener('click', async () => {
-    if (!(await confirmBox('Disconnect this device from Google Sheets? Data already on this device stays.', { okText: 'Disconnect' }))) return;
-    c.apiUrl = ''; c.passcode = ''; c.sheetUrl = ''; store.saveConf(); localStorage.removeItem('gxl.queue.v1'); location.reload();
-  });
-
   view.querySelectorAll('[data-person]').forEach((b) => b.onclick = async () => {
     const p = store.get('people', b.dataset.person);
     const r = await formModal({ title: 'Edit founder', values: p, fields: [
@@ -145,7 +120,7 @@ export default function settings(view) {
   };
   $('#theme', view).onclick = () => { c.theme = c.theme === 'light' ? 'dark' : 'light'; store.saveConf(); location.reload(); };
   $('#reset', view).onclick = async () => {
-    if (!(await confirmBox('Clear all GX Ledger data saved in this browser? Data in Google Sheets is NOT touched — it will load again when you reconnect.', { okText: 'Clear this device' }))) return;
+    if (!(await confirmBox('Clear all GX Ledger data saved in this browser? Data in Google Sheets is NOT touched — it loads again automatically.', { okText: 'Clear this device' }))) return;
     ['gxl.data.v1', 'gxl.conf.v1', 'gxl.queue.v1'].forEach((k) => localStorage.removeItem(k));
     location.reload();
   };
